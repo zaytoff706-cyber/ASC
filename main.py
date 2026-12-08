@@ -10,7 +10,6 @@ import random
 import uuid
 from typing import Optional, Dict, Set
 from aiohttp import web
-from pymongo import MongoClient
 from urllib.parse import urlparse
 import os
 from dotenv import load_dotenv
@@ -42,109 +41,57 @@ TICKETS_LOG_CHANNEL_ID = int(os.getenv("TICKETS_LOG_CHANNEL_ID") or "0")
 
 GIVEAWAY_PROOF_CHANNEL_ID = int(os.getenv("GIVEAWAY_PROOF_CHANNEL_ID") or "0")
 
-MONGO_URI = os.getenv("MONGO_URI", "")
-MONGO_DB_NAME = os.getenv("MONGO_DB_NAME", "discord_bot")
 
 COOLDOWN_SECONDS = int(os.getenv("COOLDOWN_SECONDS") or "900")
 APPEAL_SERVER_LINK = os.getenv("APPEAL_SERVER_LINK", "https://discord.gg/example")
 PORT = int(os.getenv("PORT") or "10000")
 
-# ==================== MONGO DB ====================
+# ==================== STOCKAGE JSON ====================
 
-mongo_client = None
-mongo_db = None
+def _read_json(path, default):
+    if os.path.exists(path):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return default
+
+def _write_json(path, content):
+    try:
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(content, f, ensure_ascii=False, indent=2, default=str)
+        os.replace(tmp, path)
+    except Exception:
+        log.exception(f"Erreur d'écriture {path}")
 
 def init_mongodb():
-    global mongo_client, mongo_db
-    if not MONGO_URI:
-        log.warning("MONGO_URI not set. Using JSON fallback.")
-        return False
-    try:
-        mongo_client = MongoClient(MONGO_URI, serverSelectionTimeoutMS=5000)
-        mongo_db = mongo_client[MONGO_DB_NAME]
-        mongo_db.command("ping")
-        log.info("✅ MongoDB connected")
-        return True
-    except Exception as e:
-        log.error(f"MongoDB failed: {e}. Using JSON fallback.")
-        return False
+    return False
 
 def load_blacklist_db():
-    if mongo_db:
-        doc = mongo_db["blacklist"].find_one({})
-        if doc:
-            return {"users": doc.get("users", []), "phones": doc.get("phones", [])}
-    if os.path.exists("blacklist.json"):
-        try:
-            with open("blacklist.json", "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            pass
-    return {"users": [], "phones": []}
+    bl = _read_json("blacklist.json", {})
+    return {"users": bl.get("users", []), "phones": bl.get("phones", [])}
 
 def save_blacklist_db(bl):
-    if mongo_db:
-        mongo_db["blacklist"].delete_many({})
-        mongo_db["blacklist"].insert_one(bl)
-        return
-    with open("blacklist.json", "w", encoding="utf-8") as f:
-        json.dump(bl, f, indent=2)
+    _write_json("blacklist.json", bl)
 
 def load_data_db():
-    if mongo_db:
-        doc = mongo_db["bot_data"].find_one({})
-        if doc:
-            return doc
-    if os.path.exists("data.json"):
-        try:
-            with open("data.json", "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            pass
-    return {}
+    return _read_json("data.json", {})
 
 def save_data_db(data):
-    if mongo_db:
-        mongo_db["bot_data"].delete_many({})
-        mongo_db["bot_data"].insert_one(data)
-        return
-    with open("data.json", "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
+    _write_json("data.json", data)
 
 def save_ticket_db(ticket_data):
-    if mongo_db:
-        mongo_db["tickets"].insert_one(ticket_data)
-        return
-    tickets = []
-    if os.path.exists("tickets.json"):
-        try:
-            with open("tickets.json", "r", encoding="utf-8") as f:
-                tickets = json.load(f)
-        except Exception:
-            pass
+    tickets = _read_json("tickets.json", [])
     tickets.append(ticket_data)
-    with open("tickets.json", "w", encoding="utf-8") as f:
-        json.dump(tickets, f, indent=2)
+    _write_json("tickets.json", tickets)
 
 def save_giveaway_db(giveaway_data):
-    if mongo_db:
-        mongo_db["giveaway"].delete_many({})
-        mongo_db["giveaway"].insert_one(giveaway_data)
-        return
-    with open("giveaway.json", "w", encoding="utf-8") as f:
-        json.dump(giveaway_data, f, indent=2)
+    _write_json("giveaway.json", giveaway_data)
 
 def get_giveaway_db():
-    if mongo_db:
-        doc = mongo_db["giveaway"].find_one({})
-        return doc if doc else {}
-    if os.path.exists("giveaway.json"):
-        try:
-            with open("giveaway.json", "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            pass
-    return {}
+    return _read_json("giveaway.json", {})
 
 # ==================== UTILS ====================
 
