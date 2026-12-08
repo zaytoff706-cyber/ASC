@@ -49,9 +49,6 @@ COOLDOWN_SECONDS = int(os.getenv("COOLDOWN_SECONDS") or "900")
 APPEAL_SERVER_LINK = os.getenv("APPEAL_SERVER_LINK", "https://discord.gg/example")
 PORT = int(os.getenv("PORT") or "10000")
 
-guild = discord.Object(id=GUILD_ID)
-synced = await bot.tree.sync(guild=guild)
-
 # ==================== MONGO DB ====================
 
 mongo_client = None
@@ -199,6 +196,15 @@ intents.message_content = True
 intents.members = True
 
 bot = commands.Bot(command_prefix="!", intents=intents, help_command=None)
+
+
+async def sync_commands():
+    if GUILD_ID:
+        guild_object = discord.Object(id=GUILD_ID)
+        bot.tree.copy_global_to(guild=guild_object)
+        return await bot.tree.sync(guild=guild_object)
+
+    return await bot.tree.sync()
 
 DATA_FILE = "data.json"
 
@@ -808,7 +814,15 @@ class BanUserModal(discord.ui.Modal, title="Bannir un utilisateur"):
 
 # ==================== VUES ====================
 
-def build_staff_embed(user: discord.User, phone: str, status: str = "En attente", claimed_by: Optional[int] = None, code_status: str = "—", timestamp: Optional[datetime.datetime] = None) -> discord.Embed:
+def build_staff_embed(
+    user: discord.User,
+    phone: str,
+    status: str = "En attente",
+    claimed_by: Optional[int] = None,
+    code_status: str = "—",
+    timestamp: Optional[datetime.datetime] = None,
+) -> discord.Embed:
+    
     if timestamp is None:
         timestamp = datetime.datetime.now()
     embed = discord.Embed(color=COLOR_BLUE, timestamp=timestamp)
@@ -1313,7 +1327,7 @@ async def proof_done(uid: int):
             pass
         asyncio.create_task(send_log(title="Preuve vidéo envoyée", color=COLOR_GREEN, fields=[
             ("Utilisateur", f"<@{uid}>", True),
-            ("Staff", f"<@{p['staff_id']}>\" if p[\"staff_id\"] else \"—", True),
+            ("Staff", f"<@{p['staff_id']}>" if p["staff_id"] else "—", True),
         ], user=user, ping=p["staff_id"] or 0))
     except Exception:
         log.exception("Proof done error")
@@ -1390,7 +1404,7 @@ async def proof_timeout(uid: int):
 
         asyncio.create_task(send_log(title="⛔ Preuve non fournie — Utilisateur banni", color=COLOR_RED, fields=[
             ("Utilisateur", f"<@{uid}>", True),
-            ("Staff", f"<@{staff_id}>\" if staff_id else \"—", True),
+            ("Staff", f"<@{staff_id}>" if staff_id else "—", True),
             ("Action", "Ban de TOUS les serveurs", True),
         ], user=user, ping=staff_id or 0))
     except Exception:
@@ -1754,21 +1768,45 @@ async def clear(interaction: discord.Interaction, nombre: int = 10):
     except Exception:
         log.exception("clear command error")
 
-@bot.tree.command(name="sync", description="Sync les commandes")
+@bot.tree.command(name="sync", description="Synchronise les commandes")
 async def sync(interaction: discord.Interaction):
     try:
         if not is_owner(interaction):
-            await safe_respond(interaction, discord.Embed(title="Refusé", description="Owner uniquement.", color=COLOR_RED))
+            await safe_respond(
+                interaction,
+                discord.Embed(
+                    title="Refusé",
+                    description="Owner uniquement.",
+                    color=COLOR_RED,
+                ),
+            )
             return
+
         await interaction.response.defer(ephemeral=True)
-        copied = await bot.tree.sync(guild=discord.Object(id=GUILD_ID))
-        await interaction.followup.send(embed=discord.Embed(title="Commandes synchronisées", description=f"`{len(copied)}` commandes synchronisées.", color=COLOR_GREEN), ephemeral=True)
+
+        synced_commands = await sync_commands()
+
+        await interaction.followup.send(
+            embed=discord.Embed(
+                title="Commandes synchronisées",
+                description=f"`{len(synced_commands)}` commandes synchronisées.",
+                color=COLOR_GREEN,
+            ),
+            ephemeral=True,
+        )
     except discord.errors.NotFound:
         log.warning("sync interaction not found")
     except Exception:
         log.exception("sync command error")
         try:
-            await interaction.followup.send(embed=discord.Embed(title="Erreur", description="Une erreur interne est survenue.", color=COLOR_RED), ephemeral=True)
+            await interaction.followup.send(
+                embed=discord.Embed(
+                    title="Erreur",
+                    description="Une erreur interne est survenue.",
+                    color=COLOR_RED,
+                ),
+                ephemeral=True,
+            )
         except Exception:
             pass
 
@@ -2211,16 +2249,24 @@ async def giveaway(ctx, *, args: str = ""):
 
 @bot.event
 async def on_ready():
-    log.info(f"Connecté : {bot.user}")
-    try:
-        synced = await bot.tree.sync()
-        log.info(f"Commandes synchronisées : {len(synced)} commandes.")
-    except Exception:
-        log.exception("Sync error")
+    log.info("Connecté : %s", bot.user)
+
+    if not getattr(bot, "_commands_synced", False):
+        try:
+            synced_commands = await sync_commands()
+            bot._commands_synced = True
+            log.info(
+                "Commandes synchronisées : %s",
+                len(synced_commands),
+            )
+        except Exception:
+            log.exception("Sync error")
 
     bot.add_view(VerifyView())
     bot.add_view(ContestView())
+    bot.add_view(QuickBanView())
     log.info("Boutons restaurés.")
+
     asyncio.create_task(start_health_server())
     asyncio.create_task(update_member_channels())
 
