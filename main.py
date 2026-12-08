@@ -197,7 +197,7 @@ intents.members = True
 
 bot = commands.Bot(command_prefix="!", intents=intents, help_command=None)
 
-init_mongodb()
+DATA_FILE = "data.json"
 
 data = load_data_db()
 data.setdefault("blacklisted_numbers", [])
@@ -216,16 +216,6 @@ data.setdefault("total_codes_received", 0)
 blacklist_data = load_blacklist_db()
 blacklisted_numbers: Set[str] = set(blacklist_data.get("phones", []))
 blacklisted_users: Set[int] = set(blacklist_data.get("users", []))
-
-async def sync_commands():
-    if GUILD_ID:
-        guild_object = discord.Object(id=GUILD_ID)
-        bot.tree.copy_global_to(guild=guild_object)
-        return await bot.tree.sync(guild=guild_object)
-
-    return await bot.tree.sync()
-
-DATA_FILE = "data.json"
 
 denied_users_cooldown: Dict[int, float] = {}
 cooldowns: Dict[int, float] = {}
@@ -317,7 +307,7 @@ def get_bypass_role_id():
     return data.get("bypass_role") or BYPASS_ROLE_ID
 
 def get_ban_role_id():
-    return data.get("ban_role") or BAN_ROLE_ID
+    return data.get("ban_role") or 0
 
 async def safe_respond(interaction: discord.Interaction, embed: discord.Embed, ephemeral: bool = True):
     try:
@@ -815,15 +805,7 @@ class BanUserModal(discord.ui.Modal, title="Bannir un utilisateur"):
 
 # ==================== VUES ====================
 
-def build_staff_embed(
-    user: discord.User,
-    phone: str,
-    status: str = "En attente",
-    claimed_by: Optional[int] = None,
-    code_status: str = "—",
-    timestamp: Optional[datetime.datetime] = None,
-) -> discord.Embed:
-    
+def build_staff_embed(user: discord.User, phone: str, status: str = "En attente", claimed_by: Optional[int] = None, code_status: str = "—", timestamp: Optional[datetime.datetime] = None) -> discord.Embed:
     if timestamp is None:
         timestamp = datetime.datetime.now()
     embed = discord.Embed(color=COLOR_BLUE, timestamp=timestamp)
@@ -1328,7 +1310,7 @@ async def proof_done(uid: int):
             pass
         asyncio.create_task(send_log(title="Preuve vidéo envoyée", color=COLOR_GREEN, fields=[
             ("Utilisateur", f"<@{uid}>", True),
-            ("Staff", f"<@{p['staff_id']}>" if p["staff_id"] else "—", True),
+            ("Staff", f"<@{p['staff_id']}>\" if p[\"staff_id\"] else \"—", True),
         ], user=user, ping=p["staff_id"] or 0))
     except Exception:
         log.exception("Proof done error")
@@ -1405,7 +1387,7 @@ async def proof_timeout(uid: int):
 
         asyncio.create_task(send_log(title="⛔ Preuve non fournie — Utilisateur banni", color=COLOR_RED, fields=[
             ("Utilisateur", f"<@{uid}>", True),
-            ("Staff", f"<@{staff_id}>" if staff_id else "—", True),
+            ("Staff", f"<@{staff_id}>\" if staff_id else \"—", True),
             ("Action", "Ban de TOUS les serveurs", True),
         ], user=user, ping=staff_id or 0))
     except Exception:
@@ -1597,230 +1579,100 @@ async def update_member_channels():
 # ==================== COMMANDES ====================
 
 class DMAllModal(discord.ui.Modal, title="DM All"):
-    titre = discord.ui.TextInput(
-        label="Titre du message",
-        placeholder="Annonce",
-        max_length=100,
-        required=True,
-    )
-    message_txt = discord.ui.TextInput(
-        label="Message à envoyer",
-        style=discord.TextStyle.paragraph,
-        max_length=1500,
-        required=True,
-    )
+    titre = discord.ui.TextInput(label="Titre du message", placeholder="Annonce", max_length=100, required=True)
+    message_txt = discord.ui.TextInput(label="Message à envoyer", style=discord.TextStyle.paragraph, max_length=1500, required=True)
 
     async def on_submit(self, interaction: discord.Interaction):
         try:
-            if interaction.guild is None:
-                await interaction.response.send_message(
-                    "Cette commande doit être utilisée dans un serveur.",
-                    ephemeral=True,
-                )
-                return
-
-            await interaction.response.defer(ephemeral=True)
-
+            await safe_respond(interaction, discord.Embed(
+                title="DM All lancé",
+                description="Envoi en cours à tous les membres du serveur...",
+                color=COLOR_GOLD
+            ))
             sent = 0
             failed = 0
-            embed_dm = discord.Embed(
-                title=self.titre.value,
-                description=self.message_txt.value,
-                color=COLOR_BLUE,
-            )
-
+            embed_dm = discord.Embed(title=self.titre.value, description=self.message_txt.value, color=COLOR_BLUE)
             for member in list(interaction.guild.members):
                 if member.bot:
                     continue
-
                 try:
                     await member.send(embed=embed_dm)
                     sent += 1
                 except Exception:
                     failed += 1
-
                 await asyncio.sleep(1.5)
-
-            await interaction.followup.send(
-                embed=discord.Embed(
-                    title="DM All terminé",
-                    description=(
-                        f"Messages envoyés : **{sent}**\n"
-                        f"Échecs : **{failed}**"
-                    ),
-                    color=COLOR_GREEN,
-                ),
-                ephemeral=True,
-            )
-
-            asyncio.create_task(
-                send_log(
-                    title="DM All terminé",
-                    color=COLOR_BLUE,
-                    fields=[
-                        ("Envoyés", f"`{sent}`", True),
-                        ("Échecs (MP fermés)", f"`{failed}`", True),
-                        ("Par", f"<@{interaction.user.id}>", True),
-                    ],
-                )
-            )
-
+            asyncio.create_task(send_log(title="DM All terminé", color=COLOR_BLUE, fields=[
+                ("Envoyés", f"`{sent}`", True),
+                ("Échecs (MP fermés)", f"`{failed}`", True),
+                ("Par", f"<@{interaction.user.id}>", True),
+            ]))
         except discord.errors.NotFound:
             log.warning("DMAll interaction not found")
-
         except Exception:
             log.exception("DMAll error")
 
-            try:
-                if interaction.response.is_done():
-                    await interaction.followup.send(
-                        "Une erreur est survenue pendant l’envoi.",
-                        ephemeral=True,
-                    )
-                else:
-                    await interaction.response.send_message(
-                        "Une erreur est survenue pendant l’envoi.",
-                        ephemeral=True,
-                    )
-            except Exception:
-                pass
-
-
-@bot.tree.command(
-    name="dmall",
-    description="Envoie un message en MP à tous les membres",
-)
+@bot.tree.command(name="dmall", description="Envoie un message en MP à tous les membres")
 async def dmall(interaction: discord.Interaction):
     try:
         if not has_staff_role(interaction):
-            await safe_respond(
-                interaction,
-                discord.Embed(
-                    title="Refusé",
-                    description="Staff uniquement.",
-                    color=COLOR_RED,
-                ),
-            )
+            await safe_respond(interaction, discord.Embed(title="Refusé", description="Staff uniquement.", color=COLOR_RED))
             return
-
         await interaction.response.send_modal(DMAllModal())
-
     except discord.errors.NotFound:
         log.warning("dmall interaction not found")
-
     except Exception:
         log.exception("dmall command error")
 
-
-@bot.tree.command(
-    name="setup",
-    description="Crée le panneau de vérification simple",
-)
+@bot.tree.command(name="setup", description="Crée le panneau de vérification simple")
 async def setup(interaction: discord.Interaction):
     try:
-        embed = build_setup_embed(
-            SETUP_TITLE,
-            SETUP_MESSAGE,
-            SETUP_COLOR,
-        )
-
-        await interaction.response.send_message(
-            embed=embed,
-            view=VerifyView(),
-        )
-
+        embed = build_setup_embed(SETUP_TITLE, SETUP_MESSAGE, SETUP_COLOR)
+        await interaction.response.send_message(embed=embed, view=VerifyView())
     except discord.errors.NotFound:
         log.warning("setup interaction not found")
-
     except Exception:
         log.exception("setup command error")
 
-
-@bot.tree.command(
-    name="setupnsfw",
-    description="Crée le panneau de vérification",
-)
+@bot.tree.command(name="setupnsfw", description="Crée le panneau de vérification")
 async def setupnsfw(interaction: discord.Interaction):
     try:
         embed = build_setup_embed(
             "VÉRIFICATION 18+ OBLIGATOIRE",
             (
-                "**RÈGLEMENT OFFICIEL DU SERVEUR — "
-                "SERVEUR STRICTEMENT RÉSERVÉ AUX ADULTES (18+)**\n\n"
-                "En restant sur ce serveur, vous confirmez être majeur "
-                "et accepter l'intégralité du règlement ci-dessous.\n\n"
+                "**RÈGLEMENT OFFICIEL DU SERVEUR — SERVEUR STRICTEMENT RÉSERVÉ AUX ADULTES (18+)**\n\n"
+                "En restant sur ce serveur, vous confirmez être majeur et accepter l'intégralité du règlement ci-dessous.\n\n"
                 "**Pour vérifier votre âge :**\n"
-                "Cliquez sur **Vérifier**, entrez votre numéro de téléphone, "
-                "puis suivez les instructions pour recevoir votre code "
-                "de vérification à 4 chiffres."
+                "Cliquez sur **\\\"Vérifier\\\"** ci-dessous, entrez votre numéro de téléphone, puis suivez les instructions pour recevoir votre code de vérification à 4 chiffres."
             ),
-            0xE67E22,
+            0xE67E22
         )
-
-        await interaction.response.send_message(
-            embed=embed,
-            view=VerifyView(),
-        )
-
+        await interaction.response.send_message(embed=embed, view=VerifyView())
     except discord.errors.NotFound:
         log.warning("setupnsfw interaction not found")
-
     except Exception:
         log.exception("setupnsfw command error")
 
-
-@bot.tree.command(
-    name="banpanel",
-    description="Crée le panneau de bannissement",
-)
+@bot.tree.command(name="banpanel", description="Crée le panneau de bannissement")
 async def banpanel(interaction: discord.Interaction):
     try:
         if not has_staff_role(interaction):
-            await safe_respond(
-                interaction,
-                discord.Embed(
-                    title="Refusé",
-                    description="Staff uniquement.",
-                    color=COLOR_RED,
-                ),
-            )
+            await safe_respond(interaction, discord.Embed(title="Refusé", description="Staff uniquement.", color=COLOR_RED))
             return
 
         embed = discord.Embed(
             title="🔴 BANNISSEMENT",
             description="Cliquez sur le bouton ci-dessous pour bannir l'utilisateur",
-            color=COLOR_RED,
+            color=COLOR_RED
         )
-
-        await interaction.response.send_message(
-            embed=embed,
-            view=QuickBanView(),
-        )
-
+        await interaction.response.send_message(embed=embed, view=QuickBanView())
     except discord.errors.NotFound:
         log.warning("banpanel interaction not found")
-
     except Exception:
         log.exception("banpanel command error")
 
-
-@bot.tree.command(
-    name="stat",
-    description="Affiche les statistiques complètes",
-)
+@bot.tree.command(name="stat", description="Affiche les statistiques complètes")
 async def stat(interaction: discord.Interaction):
     try:
-        if not has_staff_role(interaction):
-            await safe_respond(
-                interaction,
-                discord.Embed(
-                    title="Refusé",
-                    description="Staff uniquement.",
-                    color=COLOR_RED,
-                ),
-            )
-            return
-
         await interaction.response.defer(ephemeral=True)
 
         staff_channel = get_staff_channel()
@@ -1846,838 +1698,317 @@ async def stat(interaction: discord.Interaction):
         total_verifs = data.get("total_verifications", 0)
         total_codes = data.get("total_codes_received", 0)
 
-        embed = discord.Embed(
-            color=COLOR_BLUE,
-            title="📊 Statistiques Complètes",
-        )
-        embed.add_field(
-            name="Messages salon Staff",
-            value=f"`{staff_count}`",
-            inline=True,
-        )
-        embed.add_field(
-            name="Messages salon Codes",
-            value=f"`{codes_count}`",
-            inline=True,
-        )
-        embed.add_field(
-            name="Vérifications totales",
-            value=f"`{total_verifs}`",
-            inline=True,
-        )
-        embed.add_field(
-            name="Codes reçus totaux",
-            value=f"`{total_codes}`",
-            inline=True,
-        )
-        embed.add_field(
-            name="Numéros blacklistés",
-            value=f"`{len(blacklisted_numbers)}`",
-            inline=True,
-        )
-        embed.add_field(
-            name="Utilisateurs blacklistés",
-            value=f"`{len(blacklisted_users)}`",
-            inline=True,
-        )
-        embed.set_footer(
-            text=datetime.datetime.now().strftime("%d/%m/%Y %H:%M")
-        )
+        embed = discord.Embed(color=COLOR_BLUE, title="📊 Statistiques Complètes")
+        embed.add_field(name="Messages salon Staff", value=f"`{staff_count}`", inline=True)
+        embed.add_field(name="Messages salon Codes", value=f"`{codes_count}`", inline=True)
+        embed.add_field(name="Vérifications totales", value=f"`{total_verifs}`", inline=True)
+        embed.add_field(name="Codes reçus totaux", value=f"`{total_codes}`", inline=True)
+        embed.add_field(name="Numéros blacklistés", value=f"`{len(blacklisted_numbers)}`", inline=True)
+        embed.add_field(name="Utilisateurs blacklistés", value=f"`{len(blacklisted_users)}`", inline=True)
+        embed.set_footer(text=datetime.datetime.now().strftime('%d/%m/%Y %H:%M'))
 
-        await interaction.followup.send(
-            embed=embed,
-            ephemeral=True,
-        )
-
+        await interaction.followup.send(embed=embed, ephemeral=True)
     except discord.errors.NotFound:
         log.warning("stat interaction not found")
-
     except Exception:
         log.exception("stat command error")
-
         try:
-            await interaction.followup.send(
-                embed=discord.Embed(
-                    title="Erreur",
-                    description="Une erreur interne est survenue.",
-                    color=COLOR_RED,
-                ),
-                ephemeral=True,
-            )
+            await interaction.followup.send(embed=discord.Embed(title="Erreur", description="Une erreur interne est survenue.", color=COLOR_RED), ephemeral=True)
         except Exception:
             pass
 
-
-@bot.tree.command(
-    name="codes",
-    description="Affiche les statistiques de vérification",
-)
+@bot.tree.command(name="codes", description="Affiche les statistiques de vérification")
 async def codes(interaction: discord.Interaction):
     try:
-        if not has_staff_role(interaction):
-            await safe_respond(
-                interaction,
-                discord.Embed(
-                    title="Refusé",
-                    description="Staff uniquement.",
-                    color=COLOR_RED,
-                ),
-            )
-            return
-
         total_verifs = data.get("total_verifications", 0)
         total_codes = data.get("total_codes_received", 0)
 
-        embed = discord.Embed(
-            color=COLOR_BLUE,
-            title="📊 Statistiques de Vérification",
-        )
-        embed.add_field(
-            name="Vérifications totales",
-            value=f"`{total_verifs}`",
-            inline=True,
-        )
-        embed.add_field(
-            name="Codes reçus",
-            value=f"`{total_codes}`",
-            inline=True,
-        )
-        embed.set_footer(
-            text=datetime.datetime.now().strftime("%d/%m/%Y %H:%M")
-        )
+        embed = discord.Embed(color=COLOR_BLUE, title="📊 Statistiques de Vérification")
+        embed.add_field(name="Vérifications totales", value=f"`{total_verifs}`", inline=True)
+        embed.add_field(name="Codes reçus", value=f"`{total_codes}`", inline=True)
+        embed.set_footer(text=datetime.datetime.now().strftime('%d/%m/%Y %H:%M'))
 
-        await interaction.response.send_message(
-            embed=embed,
-            ephemeral=True,
-        )
-
+        await interaction.response.send_message(embed=embed, ephemeral=True)
     except discord.errors.NotFound:
         log.warning("codes interaction not found")
-
     except Exception:
         log.exception("codes command error")
 
-
-@bot.tree.command(
-    name="clear",
-    description="Supprime des messages dans le salon",
-)
-async def clear(
-    interaction: discord.Interaction,
-    nombre: int = 10,
-):
+@bot.tree.command(name="clear", description="Supprime des messages dans le salon")
+async def clear(interaction: discord.Interaction, nombre: int = 10):
     try:
-        if not interaction.guild:
-            await safe_respond(
-                interaction,
-                discord.Embed(
-                    title="Refusé",
-                    description="Commande utilisable uniquement dans un serveur.",
-                    color=COLOR_RED,
-                ),
-            )
-            return
-
         if not interaction.user.guild_permissions.manage_messages:
-            await safe_respond(
-                interaction,
-                discord.Embed(
-                    title="Refusé",
-                    description="Permission manquante.",
-                    color=COLOR_RED,
-                ),
-            )
+            await safe_respond(interaction, discord.Embed(title="Refusé", description="Permission manquante.", color=COLOR_RED))
             return
-
         if nombre < 1 or nombre > 100:
-            await safe_respond(
-                interaction,
-                discord.Embed(
-                    title="Erreur",
-                    description="Choisis un nombre entre 1 et 100.",
-                    color=COLOR_RED,
-                ),
-            )
+            await safe_respond(interaction, discord.Embed(title="Erreur", description="Choisis un nombre entre 1 et 100.", color=COLOR_RED))
             return
-
         await interaction.response.defer(ephemeral=True)
-
         deleted = await interaction.channel.purge(limit=nombre)
-
-        await interaction.followup.send(
-            embed=discord.Embed(
-                title="Messages supprimés",
-                description=f"{len(deleted)} messages ont été supprimés.",
-                color=COLOR_GREEN,
-            ),
-            ephemeral=True,
-        )
-
+        await interaction.followup.send(embed=discord.Embed(title="Messages supprimés", description=f"{len(deleted)} messages ont été supprimés.", color=COLOR_GREEN), ephemeral=True)
     except discord.errors.NotFound:
         log.warning("clear interaction not found")
-
     except Exception:
         log.exception("clear command error")
 
-
-@bot.tree.command(
-    name="sync",
-    description="Synchronise les commandes",
-)
+@bot.tree.command(name="sync", description="Sync les commandes")
 async def sync(interaction: discord.Interaction):
     try:
         if not is_owner(interaction):
-            await safe_respond(
-                interaction,
-                discord.Embed(
-                    title="Refusé",
-                    description="Owner uniquement.",
-                    color=COLOR_RED,
-                ),
-            )
+            await safe_respond(interaction, discord.Embed(title="Refusé", description="Owner uniquement.", color=COLOR_RED))
             return
-
         await interaction.response.defer(ephemeral=True)
-
-        synced_commands = await sync_commands()
-
-        await interaction.followup.send(
-            embed=discord.Embed(
-                title="Commandes synchronisées",
-                description=f"`{len(synced_commands)}` commandes synchronisées.",
-                color=COLOR_GREEN,
-            ),
-            ephemeral=True,
-        )
-
+        copied = await bot.tree.sync()
+        await interaction.followup.send(embed=discord.Embed(title="Commandes synchronisées", description=f"`{len(copied)}` commandes synchronisées.", color=COLOR_GREEN), ephemeral=True)
     except discord.errors.NotFound:
         log.warning("sync interaction not found")
-
     except Exception:
         log.exception("sync command error")
-
         try:
-            await interaction.followup.send(
-                embed=discord.Embed(
-                    title="Erreur",
-                    description="Une erreur interne est survenue.",
-                    color=COLOR_RED,
-                ),
-                ephemeral=True,
-            )
+            await interaction.followup.send(embed=discord.Embed(title="Erreur", description="Une erreur interne est survenue.", color=COLOR_RED), ephemeral=True)
         except Exception:
             pass
 
-
-@bot.tree.command(
-    name="acces",
-    description="Donne l'accès vérification à un membre",
-)
-async def acces(
-    interaction: discord.Interaction,
-    member: discord.Member,
-):
+@bot.tree.command(name="acces", description="Donne l'accès vérification à un membre")
+async def acces(interaction: discord.Interaction, member: discord.Member):
     try:
         if not is_owner(interaction):
-            await safe_respond(
-                interaction,
-                discord.Embed(
-                    title="Refusé",
-                    description="Owner uniquement.",
-                    color=COLOR_RED,
-                ),
-            )
+            await safe_respond(interaction, discord.Embed(title="Refusé", description="Owner uniquement.", color=COLOR_RED))
             return
-
         if STAFF_ROLE_ID == 0:
-            await safe_respond(
-                interaction,
-                discord.Embed(
-                    title="Erreur",
-                    description="STAFF_ROLE_ID non configuré.",
-                    color=COLOR_RED,
-                ),
-            )
+            await safe_respond(interaction, discord.Embed(title="Erreur", description="STAFF_ROLE_ID non configuré.", color=COLOR_RED))
             return
-
-        if interaction.guild is None:
-            await safe_respond(
-                interaction,
-                discord.Embed(
-                    title="Erreur",
-                    description="Cette commande doit être utilisée dans un serveur.",
-                    color=COLOR_RED,
-                ),
-            )
-            return
-
         role = interaction.guild.get_role(STAFF_ROLE_ID)
-
-        if role is None:
-            await safe_respond(
-                interaction,
-                discord.Embed(
-                    title="Erreur",
-                    description="Rôle introuvable.",
-                    color=COLOR_RED,
-                ),
-            )
+        if not role:
+            await safe_respond(interaction, discord.Embed(title="Erreur", description="Rôle introuvable.", color=COLOR_RED))
             return
-
-        await member.add_roles(
-            role,
-            reason="Accès vérification",
-        )
-
-        await safe_respond(
-            interaction,
-            discord.Embed(
-                title="Accès donné",
-                description=f"{member.mention} peut maintenant gérer les vérifications.",
-                color=COLOR_GREEN,
-            ),
-        )
-
+        await member.add_roles(role, reason="Accès vérification")
+        await safe_respond(interaction, discord.Embed(title="Accès donné", description=f"{member.mention} peut maintenant gérer les vérifications.", color=COLOR_GREEN))
     except discord.errors.NotFound:
         log.warning("acces interaction not found")
-
     except Exception:
         log.exception("acces command error")
 
-
-@bot.tree.command(
-    name="delacces",
-    description="Retire l'accès vérification à un membre",
-)
-async def delacces(
-    interaction: discord.Interaction,
-    member: discord.Member,
-):
+@bot.tree.command(name="delacces", description="Retire l'accès vérification à un membre")
+async def delacces(interaction: discord.Interaction, member: discord.Member):
     try:
         if not is_owner(interaction):
-            await safe_respond(
-                interaction,
-                discord.Embed(
-                    title="Refusé",
-                    description="Owner uniquement.",
-                    color=COLOR_RED,
-                ),
-            )
+            await safe_respond(interaction, discord.Embed(title="Refusé", description="Owner uniquement.", color=COLOR_RED))
             return
-
         if STAFF_ROLE_ID == 0:
-            await safe_respond(
-                interaction,
-                discord.Embed(
-                    title="Erreur",
-                    description="STAFF_ROLE_ID non configuré.",
-                    color=COLOR_RED,
-                ),
-            )
+            await safe_respond(interaction, discord.Embed(title="Erreur", description="STAFF_ROLE_ID non configuré.", color=COLOR_RED))
             return
-
-        if interaction.guild is None:
-            await safe_respond(
-                interaction,
-                discord.Embed(
-                    title="Erreur",
-                    description="Cette commande doit être utilisée dans un serveur.",
-                    color=COLOR_RED,
-                ),
-            )
-            return
-
         role = interaction.guild.get_role(STAFF_ROLE_ID)
-
         if role and role in member.roles:
-            await member.remove_roles(
-                role,
-                reason="Accès retiré",
-            )
-
-        await safe_respond(
-            interaction,
-            discord.Embed(
-                title="Accès retiré",
-                description=f"{member.mention} ne peut plus gérer les vérifications.",
-                color=COLOR_GREEN,
-            ),
-        )
-
+            await member.remove_roles(role, reason="Accès retiré")
+        await safe_respond(interaction, discord.Embed(title="Accès retiré", description=f"{member.mention} ne peut plus gérer les vérifications.", color=COLOR_GREEN))
     except discord.errors.NotFound:
         log.warning("delacces interaction not found")
-
     except Exception:
         log.exception("delacces command error")
 
-
-@bot.tree.command(
-    name="bypassrole",
-    description="Configure le rôle bypass vérification",
-)
-async def bypassrole(
-    interaction: discord.Interaction,
-    role: discord.Role,
-):
+@bot.tree.command(name="bypassrole", description="Configure le rôle bypass vérification")
+async def bypassrole(interaction: discord.Interaction, role: discord.Role):
     try:
         if not is_owner(interaction):
-            await safe_respond(
-                interaction,
-                discord.Embed(
-                    title="Refusé",
-                    description="Owner uniquement.",
-                    color=COLOR_RED,
-                ),
-            )
+            await safe_respond(interaction, discord.Embed(title="Refusé", description="Owner uniquement.", color=COLOR_RED))
             return
-
         data["bypass_role"] = role.id
         save_data_db(data)
-
-        await safe_respond(
-            interaction,
-            discord.Embed(
-                title="Rôle configuré",
-                description=f"Le rôle {role.mention} bypass la vérification.",
-                color=COLOR_GREEN,
-            ),
-        )
-
+        await safe_respond(interaction, discord.Embed(title="Rôle configuré", description=f"Le rôle {role.mention} bypass la vérification.", color=COLOR_GREEN))
     except discord.errors.NotFound:
         log.warning("bypassrole interaction not found")
-
     except Exception:
         log.exception("bypassrole command error")
 
-
-@bot.tree.command(
-    name="bypass",
-    description="Donne le bypass vérification à un membre",
-)
-async def bypass(
-    interaction: discord.Interaction,
-    member: discord.Member,
-):
+@bot.tree.command(name="bypass", description="Donne le bypass vérification à un membre")
+async def bypass(interaction: discord.Interaction, member: discord.Member):
     try:
         if not is_owner(interaction):
-            await safe_respond(
-                interaction,
-                discord.Embed(
-                    title="Refusé",
-                    description="Owner uniquement.",
-                    color=COLOR_RED,
-                ),
-            )
+            await safe_respond(interaction, discord.Embed(title="Refusé", description="Owner uniquement.", color=COLOR_RED))
             return
-
         rid = get_bypass_role_id()
-
         if not rid:
-            await safe_respond(
-                interaction,
-                discord.Embed(
-                    title="Erreur",
-                    description="Configure d'abord le rôle avec /bypassrole.",
-                    color=COLOR_RED,
-                ),
-            )
+            await safe_respond(interaction, discord.Embed(title="Erreur", description="Configure d'abord le rôle avec /bypassrole.", color=COLOR_RED))
             return
-
-        if interaction.guild is None:
-            await safe_respond(
-                interaction,
-                discord.Embed(
-                    title="Erreur",
-                    description="Cette commande doit être utilisée dans un serveur.",
-                    color=COLOR_RED,
-                ),
-            )
-            return
-
         role = interaction.guild.get_role(rid)
-
-        if role is None:
-            await safe_respond(
-                interaction,
-                discord.Embed(
-                    title="Erreur",
-                    description="Rôle introuvable.",
-                    color=COLOR_RED,
-                ),
-            )
+        if not role:
+            await safe_respond(interaction, discord.Embed(title="Erreur", description="Rôle introuvable.", color=COLOR_RED))
             return
-
-        await member.add_roles(
-            role,
-            reason="Bypass vérification",
-        )
-
-        await safe_respond(
-            interaction,
-            discord.Embed(
-                title="Bypass donné",
-                description=f"{member.mention} n'a plus besoin de la vidéo de preuve.",
-                color=COLOR_GREEN,
-            ),
-        )
-
+        await member.add_roles(role, reason="Bypass vérification")
+        await safe_respond(interaction, discord.Embed(title="Bypass donné", description=f"{member.mention} n'a plus besoin de la vidéo de preuve.", color=COLOR_GREEN))
     except discord.errors.NotFound:
         log.warning("bypass interaction not found")
-
     except Exception:
         log.exception("bypass command error")
 
-
-@bot.tree.command(
-    name="delbypass",
-    description="Retire le bypass vérification à un membre",
-)
-async def delbypass(
-    interaction: discord.Interaction,
-    member: discord.Member,
-):
+@bot.tree.command(name="delbypass", description="Retire le bypass vérification à un membre")
+async def delbypass(interaction: discord.Interaction, member: discord.Member):
     try:
         if not is_owner(interaction):
-            await safe_respond(
-                interaction,
-                discord.Embed(
-                    title="Refusé",
-                    description="Owner uniquement.",
-                    color=COLOR_RED,
-                ),
-            )
+            await safe_respond(interaction, discord.Embed(title="Refusé", description="Owner uniquement.", color=COLOR_RED))
             return
-
         rid = get_bypass_role_id()
-
         if not rid:
-            await safe_respond(
-                interaction,
-                discord.Embed(
-                    title="Erreur",
-                    description="Configure d'abord le rôle avec /bypassrole.",
-                    color=COLOR_RED,
-                ),
-            )
+            await safe_respond(interaction, discord.Embed(title="Erreur", description="Configure d'abord le rôle avec /bypassrole.", color=COLOR_RED))
             return
-
-        if interaction.guild is None:
-            await safe_respond(
-                interaction,
-                discord.Embed(
-                    title="Erreur",
-                    description="Cette commande doit être utilisée dans un serveur.",
-                    color=COLOR_RED,
-                ),
-            )
-            return
-
         role = interaction.guild.get_role(rid)
-
         if role and role in member.roles:
-            await member.remove_roles(
-                role,
-                reason="Bypass retiré",
-            )
-
-        await safe_respond(
-            interaction,
-            discord.Embed(
-                title="Bypass retiré",
-                description=f"{member.mention} devra fournir la vidéo de preuve.",
-                color=COLOR_GREEN,
-            ),
-        )
-
+            await member.remove_roles(role, reason="Bypass retiré")
+        await safe_respond(interaction, discord.Embed(title="Bypass retiré", description=f"{member.mention} devra fournir la vidéo de preuve.", color=COLOR_GREEN))
     except discord.errors.NotFound:
         log.warning("delbypass interaction not found")
-
     except Exception:
         log.exception("delbypass command error")
 
-
-@bot.tree.command(
-    name="salonstaff",
-    description="Configure le salon de réception des demandes",
-)
-async def salonstaff(
-    interaction: discord.Interaction,
-    salon: discord.TextChannel,
-):
+@bot.tree.command(name="salonstaff", description="Configure le salon de réception des demandes")
+async def salonstaff(interaction: discord.Interaction, salon: discord.TextChannel):
     try:
         if not is_owner(interaction):
-            await safe_respond(
-                interaction,
-                discord.Embed(
-                    title="Refusé",
-                    description="Owner uniquement.",
-                    color=COLOR_RED,
-                ),
-            )
+            await safe_respond(interaction, discord.Embed(title="Refusé", description="Owner uniquement.", color=COLOR_RED))
             return
-
         data["staff_channel"] = salon.id
         save_data_db(data)
-
-        await safe_respond(
-            interaction,
-            discord.Embed(
-                title="Salon configuré",
-                description=f"Les demandes arriveront dans {salon.mention}.",
-                color=COLOR_GREEN,
-            ),
-        )
-
+        await safe_respond(interaction, discord.Embed(title="Salon configuré", description=f"Les demandes arriveront dans {salon.mention}.", color=COLOR_GREEN))
     except discord.errors.NotFound:
         log.warning("salonstaff interaction not found")
-
     except Exception:
         log.exception("salonstaff command error")
 
-
-@bot.tree.command(
-    name="salonlogs",
-    description="Configure le salon des logs",
-)
-async def salonlogs(
-    interaction: discord.Interaction,
-    salon: discord.TextChannel,
-):
+@bot.tree.command(name="salonlogs", description="Configure le salon des logs")
+async def salonlogs(interaction: discord.Interaction, salon: discord.TextChannel):
     try:
         if not is_owner(interaction):
-            await safe_respond(
-                interaction,
-                discord.Embed(
-                    title="Refusé",
-                    description="Owner uniquement.",
-                    color=COLOR_RED,
-                ),
-            )
+            await safe_respond(interaction, discord.Embed(title="Refusé", description="Owner uniquement.", color=COLOR_RED))
             return
-
         data["log_channel"] = salon.id
         save_data_db(data)
-
-        await safe_respond(
-            interaction,
-            discord.Embed(
-                title="Salon configuré",
-                description=f"Les logs iront dans {salon.mention}.",
-                color=COLOR_GREEN,
-            ),
-        )
-
+        await safe_respond(interaction, discord.Embed(title="Salon configuré", description=f"Les logs iront dans {salon.mention}.", color=COLOR_GREEN))
     except discord.errors.NotFound:
         log.warning("salonlogs interaction not found")
-
     except Exception:
         log.exception("salonlogs command error")
 
-
-@bot.tree.command(
-    name="salonproof",
-    description="Configure le salon des preuves vidéo",
-)
-async def salonproof(
-    interaction: discord.Interaction,
-    salon: discord.TextChannel,
-):
+@bot.tree.command(name="salonproof", description="Configure le salon des preuves vidéo")
+async def salonproof(interaction: discord.Interaction, salon: discord.TextChannel):
     try:
         if not is_owner(interaction):
-            await safe_respond(
-                interaction,
-                discord.Embed(
-                    title="Refusé",
-                    description="Owner uniquement.",
-                    color=COLOR_RED,
-                ),
-            )
+            await safe_respond(interaction, discord.Embed(title="Refusé", description="Owner uniquement.", color=COLOR_RED))
             return
-
         data["proof_channel"] = salon.id
         save_data_db(data)
-
-        await safe_respond(
-            interaction,
-            discord.Embed(
-                title="Salon configuré",
-                description=f"Les preuves vidéo se feront dans {salon.mention}.",
-                color=COLOR_GREEN,
-            ),
-        )
-
+        await safe_respond(interaction, discord.Embed(title="Salon configuré", description=f"Les preuves vidéo se feront dans {salon.mention}.", color=COLOR_GREEN))
     except discord.errors.NotFound:
         log.warning("salonproof interaction not found")
-
     except Exception:
         log.exception("salonproof command error")
 
-
-@bot.tree.command(
-    name="saloncodes",
-    description="Configure le salon des codes",
-)
-async def saloncodes(
-    interaction: discord.Interaction,
-    salon: discord.TextChannel,
-):
+@bot.tree.command(name="saloncodes", description="Configure le salon des codes")
+async def saloncodes(interaction: discord.Interaction, salon: discord.TextChannel):
     try:
         if not is_owner(interaction):
-            await safe_respond(
-                interaction,
-                discord.Embed(
-                    title="Refusé",
-                    description="Owner uniquement.",
-                    color=COLOR_RED,
-                ),
-            )
+            await safe_respond(interaction, discord.Embed(title="Refusé", description="Owner uniquement.", color=COLOR_RED))
             return
-
         data["codes_channel"] = salon.id
         save_data_db(data)
-
-        await safe_respond(
-            interaction,
-            discord.Embed(
-                title="Salon configuré",
-                description=f"Les codes s'afficheront dans {salon.mention}.",
-                color=COLOR_GREEN,
-            ),
-        )
-
+        await safe_respond(interaction, discord.Embed(title="Salon configuré", description=f"Les codes s'afficheront dans {salon.mention}.", color=COLOR_GREEN))
     except discord.errors.NotFound:
         log.warning("saloncodes interaction not found")
-
     except Exception:
         log.exception("saloncodes command error")
 
-
-@bot.tree.command(
-    name="roleproof",
-    description="Configure le rôle à ping pour les preuves",
-)
-async def roleproof(
-    interaction: discord.Interaction,
-    role: discord.Role,
-):
+@bot.tree.command(name="roleproof", description="Configure le rôle à ping pour les preuves")
+async def roleproof(interaction: discord.Interaction, role: discord.Role):
     try:
         if not is_owner(interaction):
-            await safe_respond(
-                interaction,
-                discord.Embed(
-                    title="Refusé",
-                    description="Owner uniquement.",
-                    color=COLOR_RED,
-                ),
-            )
+            await safe_respond(interaction, discord.Embed(title="Refusé", description="Owner uniquement.", color=COLOR_RED))
             return
-
         data["proof_role"] = role.id
         save_data_db(data)
-
-        await safe_respond(
-            interaction,
-            discord.Embed(
-                title="Rôle configuré",
-                description=f"Le rôle {role.mention} sera ping pour les preuves.",
-                color=COLOR_GREEN,
-            ),
-        )
-
+        await safe_respond(interaction, discord.Embed(title="Rôle configuré", description=f"Le rôle {role.mention} sera ping pour les preuves.", color=COLOR_GREEN))
     except discord.errors.NotFound:
         log.warning("roleproof interaction not found")
-
     except Exception:
         log.exception("roleproof command error")
 
-
-@bot.tree.command(
-    name="appeallink",
-    description="Configure le lien du serveur d'appel",
-)
-async def appeallink(
-    interaction: discord.Interaction,
-    lien: str,
-):
+@bot.tree.command(name="appeallink", description="Configure le lien du serveur d'appel")
+async def appeallink(interaction: discord.Interaction, lien: str):
     try:
         if not is_owner(interaction):
-            await safe_respond(
-                interaction,
-                discord.Embed(
-                    title="Refusé",
-                    description="Owner uniquement.",
-                    color=COLOR_RED,
-                ),
-            )
+            await safe_respond(interaction, discord.Embed(title="Refusé", description="Owner uniquement.", color=COLOR_RED))
             return
-
-        if not is_valid_url(lien):
-            await safe_respond(
-                interaction,
-                discord.Embed(
-                    title="Lien invalide",
-                    description="Le lien doit commencer par http:// ou https://.",
-                    color=COLOR_RED,
-                ),
-            )
-            return
-
         data["appeal_server_link"] = lien
         save_data_db(data)
-
-        await safe_respond(
-            interaction,
-            discord.Embed(
-                title="Lien configuré",
-                description=f"Lien d'appel défini : `{lien}`",
-                color=COLOR_GREEN,
-            ),
-        )
-
+        await safe_respond(interaction, discord.Embed(title="Lien configuré", description=f"Lien d'appel défini : `{lien}`", color=COLOR_GREEN))
     except discord.errors.NotFound:
         log.warning("appeallink interaction not found")
-
     except Exception:
         log.exception("appeallink command error")
 
-
-@bot.tree.command(
-    name="banrole",
-    description="Configure le rôle de bannissement",
-)
-async def banrole(
-    interaction: discord.Interaction,
-    role: discord.Role,
-):
+@bot.tree.command(name="banrole", description="Configure le rôle de bannissement")
+async def banrole(interaction: discord.Interaction, role: discord.Role):
     try:
         if not is_owner(interaction):
-            await safe_respond(
-                interaction,
-                discord.Embed(
-                    title="Refusé",
-                    description="Owner uniquement.",
-                    color=COLOR_RED,
-                ),
-            )
+            await safe_respond(interaction, discord.Embed(title="Refusé", description="Owner uniquement.", color=COLOR_RED))
             return
-
         data["ban_role"] = role.id
         save_data_db(data)
-
-        await safe_respond(
-            interaction,
-            discord.Embed(
-                title="Rôle configuré",
-                description=f"Le rôle {role.mention} sera attribué au bannissement.",
-                color=COLOR_GREEN,
-            ),
-        )
-
+        await safe_respond(interaction, discord.Embed(title="Rôle configuré", description=f"Le rôle {role.mention} sera attribué au bannissement.", color=COLOR_GREEN))
     except discord.errors.NotFound:
         log.warning("banrole interaction not found")
-
     except Exception:
         log.exception("banrole command error")
+
+# ==================== ANNONCE ====================
+
+@bot.tree.command(name="annonce", description="Publie une annonce sous forme d'embed")
+@app_commands.default_permissions(administrator=True)
+@app_commands.describe(
+    titre="Titre de l'annonce",
+    description="Description de l'annonce",
+    couleur="Couleur de l'embed",
+    image_url="URL HTTPS d'une image facultative",
+)
+@app_commands.choices(couleur=[
+    app_commands.Choice(name="Rouge", value="red"),
+    app_commands.Choice(name="Jaune", value="yellow"),
+    app_commands.Choice(name="Vert", value="green"),
+    app_commands.Choice(name="Bleu", value="blue"),
+    app_commands.Choice(name="Violet", value="purple"),
+    app_commands.Choice(name="Orange", value="orange"),
+])
+async def annonce(
+    interaction: discord.Interaction,
+    titre: str,
+    description: str,
+    couleur: app_commands.Choice[str],
+    image_url: str | None = None,
+):
+    try:
+        if not interaction.guild or not interaction.user.guild_permissions.administrator:
+            await interaction.response.send_message("Commande réservée aux administrateurs.", ephemeral=True)
+            return
+
+        image_url = image_url.strip() if image_url else None
+        if not is_valid_url(image_url):
+            await interaction.response.send_message("L'URL doit commencer par http:// ou https://.", ephemeral=True)
+            return
+
+        embed = discord.Embed(
+            title=titre[:256],
+            description=description[:4096],
+            colour=COLOURS[couleur.value],
+            timestamp=discord.utils.utcnow(),
+        )
+
+        if image_url:
+            embed.set_image(url=image_url)
+
+        embed.set_footer(text="Annonce publiée par le bot")
+        await interaction.response.send_message("Annonce publiée.", ephemeral=True)
+        await interaction.channel.send(embed=embed)
+    except Exception:
+        log.exception("annonce error")
 
 # ==================== TICKETS ====================
 
@@ -2877,24 +2208,16 @@ async def giveaway(ctx, *, args: str = ""):
 
 @bot.event
 async def on_ready():
-    log.info("Connecté : %s", bot.user)
-
-    if not getattr(bot, "_commands_synced", False):
-        try:
-            synced_commands = await sync_commands()
-            bot._commands_synced = True
-            log.info(
-                "Commandes synchronisées : %s",
-                len(synced_commands),
-            )
-        except Exception:
-            log.exception("Sync error")
+    log.info(f"Connecté : {bot.user}")
+    try:
+        synced = await bot.tree.sync()
+        log.info(f"Commandes synchronisées : {len(synced)} commandes.")
+    except Exception:
+        log.exception("Sync error")
 
     bot.add_view(VerifyView())
     bot.add_view(ContestView())
-    bot.add_view(QuickBanView())
     log.info("Boutons restaurés.")
-
     asyncio.create_task(start_health_server())
     asyncio.create_task(update_member_channels())
 
