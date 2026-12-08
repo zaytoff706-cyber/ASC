@@ -49,6 +49,9 @@ COOLDOWN_SECONDS = int(os.getenv("COOLDOWN_SECONDS") or "900")
 APPEAL_SERVER_LINK = os.getenv("APPEAL_SERVER_LINK", "https://discord.gg/example")
 PORT = int(os.getenv("PORT") or "10000")
 
+guild = discord.Object(id=GUILD_ID)
+synced = await bot.tree.sync(guild=guild)
+
 # ==================== MONGO DB ====================
 
 mongo_client = None
@@ -307,7 +310,7 @@ def get_bypass_role_id():
     return data.get("bypass_role") or BYPASS_ROLE_ID
 
 def get_ban_role_id():
-    return data.get("ban_role") or 0
+    return data.get("ban_role") or BAN_ROLE_ID
 
 async def safe_respond(interaction: discord.Interaction, embed: discord.Embed, ephemeral: bool = True):
     try:
@@ -1758,7 +1761,7 @@ async def sync(interaction: discord.Interaction):
             await safe_respond(interaction, discord.Embed(title="Refusé", description="Owner uniquement.", color=COLOR_RED))
             return
         await interaction.response.defer(ephemeral=True)
-        copied = await bot.tree.sync()
+        copied = await bot.tree.sync(guild=discord.Object(id=GUILD_ID))
         await interaction.followup.send(embed=discord.Embed(title="Commandes synchronisées", description=f"`{len(copied)}` commandes synchronisées.", color=COLOR_GREEN), ephemeral=True)
     except discord.errors.NotFound:
         log.warning("sync interaction not found")
