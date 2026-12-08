@@ -49,9 +49,6 @@ COOLDOWN_SECONDS = int(os.getenv("COOLDOWN_SECONDS") or "900")
 APPEAL_SERVER_LINK = os.getenv("APPEAL_SERVER_LINK", "https://discord.gg/example")
 PORT = int(os.getenv("PORT") or "10000")
 
-guild = discord.Object(id=GUILD_ID)
-synced = await bot.tree.sync(guild=guild)
-
 # ==================== MONGO DB ====================
 
 mongo_client = None
@@ -202,6 +199,7 @@ bot = commands.Bot(command_prefix="!", intents=intents, help_command=None)
 
 DATA_FILE = "data.json"
 
+init_mongodb()
 data = load_data_db()
 data.setdefault("blacklisted_numbers", [])
 data.setdefault("blacklisted_users", [])
@@ -2210,6 +2208,10 @@ async def giveaway(ctx, *, args: str = ""):
 # ==================== ON_READY ====================
 
 @bot.event
+async def setup_hook():
+    await start_health_server()
+
+@bot.event
 async def on_ready():
     log.info(f"Connecté : {bot.user}")
     try:
@@ -2218,16 +2220,16 @@ async def on_ready():
     except Exception:
         log.exception("Sync error")
 
-    bot.add_view(VerifyView())
-    bot.add_view(ContestView())
-    log.info("Boutons restaurés.")
-    asyncio.create_task(start_health_server())
-    asyncio.create_task(update_member_channels())
+    if not getattr(bot, "_ready_done", False):
+        bot._ready_done = True
+        bot.add_view(VerifyView())
+        bot.add_view(ContestView())
+        log.info("Boutons restaurés.")
+        asyncio.create_task(update_member_channels())
 
 if __name__ == "__main__":
     if not BOT_TOKEN:
         log.critical("BOT_TOKEN manquant")
         exit(1)
 
-    init_mongodb()
     bot.run(BOT_TOKEN)
