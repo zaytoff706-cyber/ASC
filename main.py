@@ -494,6 +494,8 @@ class CodeModal(discord.ui.Modal, title="Vérification"):
                 ))
                 return
 
+            await interaction.response.defer(ephemeral=True)
+
             view = pending.get("view")
             staff_id = pending.get("claimed_by")
 
@@ -1420,16 +1422,6 @@ async def on_member_remove(member: discord.Member):
     pending_users.pop(uid, None)
     proofs.pop(uid, None)
     verify_channels.pop(uid, None)
-
-    asyncio.create_task(send_log(
-        title="Utilisateur parti",
-        color=COLOR_DARK,
-        fields=[
-            ("Utilisateur", f"<@{uid}>", True),
-            ("Action", "A quitté le serveur", True),
-        ],
-        user=member
-    ))
 
 # ==================== PANNEAU PUBLIC ====================
 
