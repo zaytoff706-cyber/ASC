@@ -197,16 +197,7 @@ intents.members = True
 
 bot = commands.Bot(command_prefix="!", intents=intents, help_command=None)
 
-
-async def sync_commands():
-    if GUILD_ID:
-        guild_object = discord.Object(id=GUILD_ID)
-        bot.tree.copy_global_to(guild=guild_object)
-        return await bot.tree.sync(guild=guild_object)
-
-    return await bot.tree.sync()
-
-DATA_FILE = "data.json"
+init_mongodb()
 
 data = load_data_db()
 data.setdefault("blacklisted_numbers", [])
@@ -225,6 +216,16 @@ data.setdefault("total_codes_received", 0)
 blacklist_data = load_blacklist_db()
 blacklisted_numbers: Set[str] = set(blacklist_data.get("phones", []))
 blacklisted_users: Set[int] = set(blacklist_data.get("users", []))
+
+async def sync_commands():
+    if GUILD_ID:
+        guild_object = discord.Object(id=GUILD_ID)
+        bot.tree.copy_global_to(guild=guild_object)
+        return await bot.tree.sync(guild=guild_object)
+
+    return await bot.tree.sync()
+
+DATA_FILE = "data.json"
 
 denied_users_cooldown: Dict[int, float] = {}
 cooldowns: Dict[int, float] = {}
@@ -1601,6 +1602,8 @@ class DMAllModal(discord.ui.Modal, title="DM All"):
 
     async def on_submit(self, interaction: discord.Interaction):
         try:
+            await interaction.response.defer(ephemeral=True)
+            now = datetime.datetime.now().timestamp()
             await safe_respond(interaction, discord.Embed(
                 title="DM All lancé",
                 description="Envoi en cours à tous les membres du serveur...",
@@ -1623,10 +1626,18 @@ class DMAllModal(discord.ui.Modal, title="DM All"):
                 ("Échecs (MP fermés)", f"`{failed}`", True),
                 ("Par", f"<@{interaction.user.id}>", True),
             ]))
-        except discord.errors.NotFound:
-            log.warning("DMAll interaction not found")
-        except Exception:
-            log.exception("DMAll error")
+               except discord.errors.NotFound:
+            log.warning("PhoneModal interaction not found")
+        except Exception as error:
+            log.exception("PhoneModal error: %s", error)
+            await safe_respond(
+                interaction,
+                discord.Embed(
+                    title="Vérification",
+                    description="Une erreur interne empêche de créer votre demande. Réessayez.",
+                    color=COLOR_RED,
+                ),
+            )
 
 @bot.tree.command(name="dmall", description="Envoie un message en MP à tous les membres")
 async def dmall(interaction: discord.Interaction):
